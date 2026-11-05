@@ -180,11 +180,16 @@ final class WindowTracker {
         let pid = app.processIdentifier
         guard observers[pid] == nil else { return }
         var created: AXObserver?
-        let callback: AXObserverCallback = { _, _, notification, refcon in
+        let callback: AXObserverCallback = { _, element, notification, refcon in
             guard let refcon else { return }
+            let tracker = Unmanaged<WindowTracker>.fromOpaque(refcon).takeUnretainedValue()
+            // An app busy for one animation (a minimize) times out once and lands in the stall skip, freezing its windows
+            // in their old state for 10 s: a notification proves it answers again.
+            var pid: pid_t = 0
+            if AXUIElementGetPid(element, &pid) == .success { tracker.queue.async { tracker.stalledUntil[pid] = nil } }
             // A drag or a live resize posts these continuously: a full refresh per event would rebuild every bar ~30×/s.
             let continuous = [kAXWindowMovedNotification, kAXWindowResizedNotification].contains(notification as String)
-            Unmanaged<WindowTracker>.fromOpaque(refcon).takeUnretainedValue().scheduleRefresh(after: continuous ? 0.25 : 0.03)
+            tracker.scheduleRefresh(after: continuous ? 0.25 : 0.03)
         }
         guard AXObserverCreate(pid, callback, &created) == .success, let observer = created else { return }
         let element = AXUIElementCreateApplication(pid)
