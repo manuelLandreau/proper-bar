@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.appearance = Prefs.shared.theme.appearance
         MenuTracking.install()
-        WindowFitter.shared.areas = { [weak self] in self?.bars.map(\.reservedArea) ?? [] }
+        WindowFitter.shared.areas = { [weak self] in self?.bars.filter { !$0.autoHides }.map(\.reservedArea) ?? [] }
         AppState.shared.start()
         reconcileBars()
         _ = SystemControls.shared
@@ -30,6 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.reconcileBars(force: true)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in
+            self?.bars.forEach { $0.layout() }
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.reconcileBars(force: true)
+            }
         }
         DockHider.apply(Prefs.shared.hideSystemDock)
         if !Permissions.accessibility {
