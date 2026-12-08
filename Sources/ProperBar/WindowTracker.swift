@@ -14,6 +14,9 @@ final class WindowTracker {
     ]
 
     private let queue = DispatchQueue(label: "properbar.ax", qos: .userInitiated)
+    // A separate queue for AXObserverAddNotification: it ignores the element's messaging timeout and can block for seconds
+    // on a wedged app; keeping it off `queue` lets clicks (focus/minimize/close) pass through without waiting behind it.
+    private let observerQueue = DispatchQueue(label: "properbar.ax.observer", qos: .utility)
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     private var observers: [pid_t: AXObserver] = [:]
     private var observedWindows: Set<CGWindowID> = []
@@ -98,30 +101,30 @@ final class WindowTracker {
     private func refresh() {
         refreshPending = false
         let nowTrusted = AXIsProcessTrusted()
-        if nowTrusted != trusted {
-            trusted = nowTrusted
-            observers.keys.forEach(unobserve)
-            observedWindows = []
-        }
-        let running = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.processIdentifier != ownPID
-        }
-        let live = Set(running.map(\.processIdentifier))
-        observers.keys.filter { !live.contains($0) }.forEach(unobserve)
-        if trusted { running.forEach(observe) }
-
-        let apps = running.map {
-            AppItem(id: $0.bundleIdentifier ?? "pid:\($0.processIdentifier)", pid: $0.processIdentifier, bundleURL: $0.bundleURL,
-                    name: $0.localizedName ?? "?", launchDate: $0.launchDate, isActive: $0.isActive,
-                    isHidden: $0.isHidden, isLaunching: !$0.isFinishedLaunching)
-        }
+        let running = NSWorkspace.shared.runningApplications
         let primaryHeight = primaryHeight
         queue.async { [weak self] in
             guard let self else { return }
-            let (apps, found) = self.snapshot(apps, primaryHeight: primaryHeight)
+            let filtered = running.filter { $0.activationPolicy == .regular && $0.processIdentifier != self.ownPID }
+            let live = Set(filtered.map(\.processIdentifier))
+            let apps = filtered.map {
+                AppItem(id: $0.bundleIdentifier ?? "pid:\($0.processIdentifier)", pid: $0.processIdentifier,
+                        bundleURL: $0.bundleURL, name: $0.localizedName ?? "?", launchDate: $0.launchDate,
+                        isActive: $0.isActive, isHidden: $0.isHidden, isLaunching: !$0.isFinishedLaunching)
+            }
+            let (snapshot, found) = self.snapshot(apps, primaryHeight: primaryHeight)
             DispatchQueue.main.async {
+                self.onChange?(snapshot)
+            }
+            self.observerQueue.async {
+                if nowTrusted != self.trusted {
+                    self.trusted = nowTrusted
+                    self.observers.keys.forEach(self.unobserve)
+                    self.observedWindows = []
+                }
+                self.observers.keys.filter { !live.contains($0) }.forEach(self.unobserve)
+                if self.trusted { filtered.forEach(self.observe) }
                 self.watch(found)
-                self.onChange?(apps)
             }
         }
     }
@@ -193,6 +196,7 @@ final class WindowTracker {
         }
         guard AXObserverCreate(pid, callback, &created) == .success, let observer = created else { return }
         let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.25)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         let registered = Self.appNotifications.filter {
             AXObserverAddNotification(observer, element, $0 as CFString, refcon) == .success
@@ -214,6 +218,7 @@ final class WindowTracker {
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         for (id, pid, element) in found where !observedWindows.contains(id) {
             guard let observer = observers[pid] else { continue }
+            AXUIElementSetMessagingTimeout(element, 0.25)
             observedWindows.insert(id)
             for name in Self.windowNotifications {
                 AXObserverAddNotification(observer, element, name as CFString, refcon)
