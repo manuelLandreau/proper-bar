@@ -62,7 +62,10 @@ struct StartButton: View {
         .barPopup("start", key: true) { StartView() }
         .accessibilityIdentifier("start-button")
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            loadFileURLs(providers) { prefs.favorites.appendUnique(contentsOf: $0.map(\.path)) }
+            loadFileURLs(providers) {
+                prefs.favorites.appendUnique(contentsOf: $0.map(\.path))
+                prefs.showFavorites = true
+            }
             return true
         }
         .help("Applications — déposez un fichier ou un dossier ici pour l'ajouter aux favoris")
