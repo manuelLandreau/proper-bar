@@ -28,6 +28,7 @@ struct TrayView: View {
 
 struct ControlCenterView: View {
     @ObservedObject private var sys = SystemControls.shared
+    @State private var confirmingEject = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -85,25 +86,39 @@ struct ControlCenterView: View {
             .menuIndicator(.hidden)
 
             HStack(spacing: 10) {
-                if let battery = sys.battery {
-                    Image(systemName: battery.symbol).foregroundStyle(battery.percent <= 15 && !battery.onAC ? .red : .primary)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("\(battery.percent) %").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                        Text(batteryDetail(battery)).font(.system(size: 10)).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if !sys.ejectable.isEmpty {
-                    PillButton(symbol: "eject.fill", title: sys.ejectable.count > 1 ? "Éjecter \(sys.ejectable.count) disques" : "Éjecter") {
+                if confirmingEject && !sys.ejectable.isEmpty {
+                    // The popup is sized once when it opens, so the confirmation takes the row's place instead of adding one.
+                    Text("Éjecter \(sys.ejectable.map { "« \(FileManager.default.displayName(atPath: $0.path)) »" }.formatted(.list(type: .and))) ?")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(2)
+                    Spacer()
+                    PillButton(symbol: "xmark", title: "Annuler") { confirmingEject = false }
+                    PillButton(symbol: "eject.fill", title: "Éjecter") {
+                        confirmingEject = false
                         sys.ejectAll()
                     }
+                } else {
+                    if let battery = sys.battery {
+                        Image(systemName: battery.symbol).foregroundStyle(battery.percent <= 15 && !battery.onAC ? .red : .primary)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("\(battery.percent) %").font(.system(size: 12, weight: .medium)).monospacedDigit()
+                            Text(batteryDetail(battery)).font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if !sys.ejectable.isEmpty {
+                        PillButton(symbol: "eject.fill", title: sys.ejectable.count > 1 ? "Éjecter \(sys.ejectable.count) disques" : "Éjecter") {
+                            confirmingEject = true
+                        }
+                    }
+                    PillButton(symbol: "gearshape.fill", title: nil) {
+                        PanelPresenter.shared.dismiss(restoreFocus: false)
+                        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
+                    }
+                    .help("Réglages Système")
                 }
-                PillButton(symbol: "gearshape.fill", title: nil) {
-                    PanelPresenter.shared.dismiss(restoreFocus: false)
-                    NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
-                }
-                .help("Réglages Système")
             }
+            .frame(minHeight: 28)
         }
         .padding(16)
         .frame(width: 360)
