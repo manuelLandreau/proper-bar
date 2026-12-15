@@ -117,6 +117,7 @@ struct TileView: View {
     @EnvironmentObject private var bar: BarContext
     @State private var hovering = false
     @State private var dropping = false
+    @State private var springLoad: Task<Void, Never>?
     @State private var frame = CGRect.zero
 
     private var dimmed: Bool { tile.isHidden || (tile.kind == .window && tile.windows.first?.isMinimized == true) }
@@ -144,6 +145,16 @@ struct TileView: View {
             .contextMenu { TileMenu(tile: tile) }
             .onDrag { NSItemProvider(object: (TileActions.dragPrefix + tile.appID) as NSString) }
             .onDrop(of: [.fileURL, .utf8PlainText], isTargeted: $dropping) { TileActions.drop($0, on: tile, siblings: siblings) }
+            .onChange(of: dropping) { _, over in
+                springLoad?.cancel()
+                // Reordering tiles is also a drag over a tile, and must not bring the app forward.
+                let reordering = NSPasteboard(name: .drag).string(forType: .string)?.hasPrefix(TileActions.dragPrefix) == true
+                guard over, tile.isRunning, !reordering else { return }
+                springLoad = Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    if !Task.isCancelled { TileActions.bringForward(tile) }
+                }
+            }
             .help(tile.windows.isEmpty || !prefs.showPreviews ? tile.title : "")
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("tile")
@@ -352,6 +363,15 @@ enum TileActions {
             tracker.minimize(window)
         } else {
             tracker.focus(window)
+        }
+    }
+
+    static func bringForward(_ tile: Tile) {
+        PreviewController.shared.hide()
+        if let window = tile.recentWindow {
+            AppState.shared.tracker.focus(window)
+        } else {
+            open(tile)
         }
     }
 
